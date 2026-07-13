@@ -70,6 +70,34 @@ WHERE streak > 0
 GROUP BY 1
 ORDER BY 1;`;
 
+const FINAL_SQL_3482 = `WITH RECURSIVE org_level AS (
+    SELECT employee_id, employee_name, 1 AS level
+    FROM Employees
+    WHERE manager_id IS NULL
+    UNION ALL
+    SELECT employees.employee_id, employees.employee_name, level + 1 AS level
+    FROM Employees
+    JOIN org_level ON employees.manager_id = org_level.employee_id
+),
+org_rela AS (
+    SELECT employee_id AS manager_id, employee_id AS sub_id, salary
+    FROM Employees
+    UNION ALL
+    SELECT org_rela.manager_id, employees.employee_id AS sub_id, employees.salary
+    FROM Employees
+    JOIN org_rela ON org_rela.sub_id = employees.manager_id
+)
+SELECT
+    org_level.employee_id,
+    org_level.employee_name,
+    org_level.level,
+    COUNT(org_rela.sub_id) - 1 AS team_size,
+    SUM(salary) AS budget
+FROM org_level
+JOIN org_rela ON org_level.employee_id = org_rela.manager_id
+GROUP BY 1, 2, 3
+ORDER BY 3, 5 DESC, 2;`;
+
 /* ---------- Problem 185 ---------- */
 
 function derive185(p) {
@@ -846,6 +874,559 @@ const scenes3390 = {
   },
 };
 
+
+/* ---------- Problem 3482 ---------- */
+
+function derive3482(p) {
+  const employees = p.orgEmployees;
+  const levels = [];
+  let frontier = employees
+    .filter((e) => e.manager_id == null)
+    .map((e) => ({
+      rowId: `l${e.employee_id}`,
+      employee_id: e.employee_id,
+      employee_name: e.employee_name,
+      level: 1,
+      department: e.department,
+      Department: e.department,
+    }));
+  levels.push(...frontier);
+  const levelWaves = [frontier.map((r) => ({ ...r }))];
+  while (frontier.length) {
+    const next = [];
+    for (const mgr of frontier) {
+      for (const e of employees) {
+        if (e.manager_id === mgr.employee_id) {
+          next.push({
+            rowId: `l${e.employee_id}`,
+            employee_id: e.employee_id,
+            employee_name: e.employee_name,
+            level: mgr.level + 1,
+            department: e.department,
+            Department: e.department,
+          });
+        }
+      }
+    }
+    if (next.length) levelWaves.push(next.map((r) => ({ ...r })));
+    levels.push(...next);
+    frontier = next;
+  }
+
+  const rela = [];
+  const seen = new Set();
+  frontier = [];
+  for (const e of employees) {
+    const key = `${e.employee_id}-${e.employee_id}`;
+    seen.add(key);
+    const row = {
+      rowId: `r${e.employee_id}-${e.employee_id}`,
+      manager_id: e.employee_id,
+      sub_id: e.employee_id,
+      salary: e.salary,
+      generation: 0,
+      Department: e.department,
+    };
+    rela.push(row);
+    frontier.push(row);
+  }
+  const relaWaves = [[...frontier]];
+  let generation = 0;
+  while (frontier.length) {
+    generation += 1;
+    const next = [];
+    for (const row of frontier) {
+      for (const e of employees) {
+        if (e.manager_id === row.sub_id) {
+          const key = `${row.manager_id}-${e.employee_id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const nr = {
+            rowId: `r${row.manager_id}-${e.employee_id}`,
+            manager_id: row.manager_id,
+            sub_id: e.employee_id,
+            salary: e.salary,
+            generation,
+            Department: e.department,
+          };
+          rela.push(nr);
+          next.push(nr);
+        }
+      }
+    }
+    if (next.length) relaWaves.push(next);
+    frontier = next;
+  }
+
+  const aggregated = levels.map((person) => {
+    const subs = rela.filter((r) => r.manager_id === person.employee_id);
+    return {
+      rowId: `a${person.employee_id}`,
+      employee_id: person.employee_id,
+      employee_name: person.employee_name,
+      level: person.level,
+      team_size: subs.length - 1,
+      budget: subs.reduce((sum, r) => sum + r.salary, 0),
+      Department: person.department,
+    };
+  });
+
+  const result = [...aggregated].sort(
+    (a, b) =>
+      a.level - b.level ||
+      b.budget - a.budget ||
+      a.employee_name.localeCompare(b.employee_name)
+  );
+
+  return { levels, levelWaves, rela, relaWaves, aggregated, result };
+}
+
+const scenes3482 = {
+  async source(target, token, p) {
+    setStatus("Loading Employees…");
+    target.innerHTML = `
+      <div class="scene">
+        ${renderTableHtml({
+          title: "Employees",
+          rows: p.orgEmployees.map((e) => ({
+            rowId: `e${e.employee_id}`,
+            employee_id: e.employee_id,
+            employee_name: e.employee_name,
+            manager_id: e.manager_id == null ? "null" : e.manager_id,
+            salary: e.salary,
+            department: e.department,
+            Department: e.department,
+          })),
+          columns: ["employee_id", "employee_name", "manager_id", "salary", "department"],
+          options: { tableId: "employees" },
+        })}
+        ${note("manager_id is null for the CEO (Alice).")}
+      </div>`;
+    await sleep(120);
+    guard(token);
+    target.querySelectorAll("tbody tr").forEach((tr, i) => {
+      tr.classList.add("row-enter");
+      tr.style.animationDelay = `${i * 35}ms`;
+    });
+    const ceo = target.querySelector('[data-row-id="e1"]');
+    ceo?.classList.add("island-active");
+    await sleep(600);
+    setStatus("");
+  },
+
+  async levels(target, token, p, d) {
+    const employees = p.orgEmployees;
+
+    // Concise layout: parents | JOIN | new rows accumulating into org_level
+    target.innerHTML = `
+      <div class="scene scene-dag">
+        <div class="lvl-phase" id="lvl-phase-label">1 · Base case</div>
+        <div class="dag-stage" id="lvl-stage">
+          <div class="dag-node" id="lvl-left"></div>
+          <div class="dag-edge" id="lvl-edge">
+            <div class="dag-edge-label" id="lvl-edge-label">WHERE<br>manager_id IS NULL</div>
+          </div>
+          <div class="dag-node" id="lvl-right">
+            <div class="table-block" data-table="org_level">
+              <div class="table-title">
+                <span>org_level</span>
+                <span class="row-count" id="lvl-count">0 rows</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>employee_id</th><th>employee_name</th><th>level</th></tr></thead>
+                  <tbody id="lvl-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+        ${note('<span id="lvl-note"></span>')}
+      </div>`;
+
+    const left = target.querySelector("#lvl-left");
+    const edgeLabel = target.querySelector("#lvl-edge-label");
+    const phaseLabel = target.querySelector("#lvl-phase-label");
+    const tbody = target.querySelector("#lvl-tbody");
+    const count = target.querySelector("#lvl-count");
+    const noteEl = target.querySelector("#lvl-note");
+    const linesSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    linesSvg.setAttribute("class", "dag-lines");
+    linesSvg.id = "lvl-lines";
+    target.querySelector("#lvl-edge").appendChild(linesSvg);
+
+    const appendLevelRow = async (row, slow = false) => {
+      const tr = document.createElement("tr");
+      tr.dataset.rowId = row.rowId;
+      tr.dataset.empId = String(row.employee_id);
+      tr.className = "count-arrive";
+      tr.innerHTML = `
+        <td>${row.employee_id}</td>
+        <td>${escapeHtml(row.employee_name)}</td>
+        <td><span class="rank rank-pop">${row.level}</span></td>`;
+      tbody.appendChild(tr);
+      count.textContent = `${tbody.children.length} rows`;
+      await sleep(slow ? 420 : 280);
+    };
+
+    // ----- Base case -----
+    setStatus("Base case…");
+    phaseLabel.textContent = "1 · Base case";
+    edgeLabel.innerHTML = "WHERE<br>manager_id IS NULL";
+    if (noteEl) {
+      noteEl.textContent =
+        "Anchor query: keep only the CEO (manager_id IS NULL), assign level = 1.";
+    }
+
+    left.innerHTML = renderTableHtml({
+      title: "Employees (filter)",
+      rows: employees.map((e) => ({
+        rowId: `e${e.employee_id}`,
+        employee_id: e.employee_id,
+        employee_name: e.employee_name,
+        manager_id: e.manager_id == null ? "null" : e.manager_id,
+        Department: e.department,
+      })),
+      columns: ["employee_id", "employee_name", "manager_id"],
+      options: { tableId: "emp-base" },
+    });
+
+    await sleep(500);
+    guard(token);
+
+    // Dim everyone except CEO, then highlight
+    left.querySelectorAll("tbody tr").forEach((tr) => {
+      const isCeo = tr.dataset.rowId === "e1";
+      tr.classList.toggle("island-dim", !isCeo);
+      tr.classList.toggle("island-active", isCeo);
+    });
+    setStatus("Keep Alice · drop the rest");
+    await sleep(900);
+    guard(token);
+
+    left.querySelectorAll("tbody tr.island-dim").forEach((tr) => {
+      tr.classList.add("row-merge-out");
+    });
+    await sleep(500);
+    guard(token);
+    left.querySelectorAll("tbody tr.island-dim").forEach((tr) => tr.remove());
+    left.querySelector(".row-count").textContent = "1 row";
+
+    edgeLabel.innerHTML = "UNION<br>seed";
+    if (noteEl) {
+      noteEl.textContent = "UNION into org_level: seed the recursion with Alice at level 1.";
+    }
+    setStatus("UNION → org_level");
+    await sleep(700);
+    guard(token);
+
+    for (const row of d.levelWaves[0]) {
+      guard(token);
+      await appendLevelRow(row, true);
+    }
+    await sleep(800);
+    guard(token);
+
+    // ----- Recursive steps: JOIN then UNION -----
+    for (let w = 1; w < d.levelWaves.length; w++) {
+      guard(token);
+      const parents = d.levelWaves[w - 1];
+      const children = d.levelWaves[w];
+      const parentIds = new Set(parents.map((r) => r.employee_id));
+
+      phaseLabel.textContent = `2 · Recursion · level ${w + 1}`;
+      edgeLabel.innerHTML = "JOIN<br>ON manager_id";
+      linesSvg.innerHTML = "";
+      setStatus(`JOIN Employees ⋈ org_level (level ${w})`);
+      if (noteEl) {
+        noteEl.textContent = `JOIN: Employees.manager_id = org_level.employee_id (parents at level ${w}).`;
+      }
+
+      // Left: only current frontier parents from org_level + matching employees
+      const parentRows = parents.map((r) => ({
+        rowId: `p${r.employee_id}`,
+        employee_id: r.employee_id,
+        employee_name: r.employee_name,
+        level: r.level,
+      }));
+      const childEmpRows = employees
+        .filter((e) => parentIds.has(e.manager_id))
+        .map((e) => ({
+          rowId: `c${e.employee_id}`,
+          employee_id: e.employee_id,
+          employee_name: e.employee_name,
+          manager_id: e.manager_id,
+          Department: e.department,
+        }));
+
+      left.innerHTML = `
+        <div class="lvl-join-stack">
+          ${renderTableHtml({
+            title: `org_level · level ${w} (parents)`,
+            rows: parentRows,
+            columns: ["employee_id", "employee_name", "level"],
+            options: { tableId: "parents" },
+          })}
+          ${renderTableHtml({
+            title: "Employees · direct reports",
+            rows: childEmpRows,
+            columns: ["employee_id", "employee_name", "manager_id"],
+            options: { tableId: "children" },
+          })}
+        </div>`;
+
+      await sleep(600);
+      guard(token);
+
+      // Explain join pair-by-parent (concise, slower)
+      for (const parent of parents) {
+        guard(token);
+        const reports = childEmpRows.filter((c) => c.manager_id === parent.employee_id);
+        left.querySelectorAll("#parents tbody tr, [data-table='parents'] tbody tr").forEach((tr) => {
+          tr.classList.toggle("island-active", tr.dataset.rowId === `p${parent.employee_id}`);
+          tr.classList.toggle("island-dim", tr.dataset.rowId !== `p${parent.employee_id}`);
+        });
+        left.querySelectorAll("[data-table='children'] tbody tr").forEach((tr) => {
+          const match = reports.some((r) => tr.dataset.rowId === r.rowId);
+          tr.classList.toggle("island-active", match);
+          tr.classList.toggle("island-dim", !match);
+        });
+
+        const parentTr = left.querySelector(`[data-row-id="p${parent.employee_id}"]`);
+        const childTrs = reports
+          .map((r) => left.querySelector(`[data-row-id="${r.rowId}"]`))
+          .filter(Boolean);
+        drawDagBundle(linesSvg, target.querySelector("#lvl-edge"), [parentTr, ...childTrs].filter(Boolean), w);
+
+        setStatus(
+          `JOIN ${parent.employee_name} ← ${reports.map((r) => r.employee_name).join(", ") || "∅"}`
+        );
+        if (noteEl) {
+          noteEl.textContent = `ON Employees.manager_id = ${parent.employee_id} (${parent.employee_name}) → ${reports.length} row(s), level = ${w} + 1.`;
+        }
+        await sleep(950);
+      }
+
+      guard(token);
+      left.querySelectorAll("tr").forEach((tr) => tr.classList.remove("island-active", "island-dim"));
+      edgeLabel.innerHTML = "UNION ALL<br>append";
+      setStatus(`UNION ALL → append level ${w + 1}`);
+      if (noteEl) {
+        noteEl.textContent = `UNION ALL adds the joined rows into org_level with level = ${w + 1}.`;
+      }
+      await sleep(700);
+      guard(token);
+
+      for (const row of children) {
+        guard(token);
+        await appendLevelRow(row, true);
+      }
+      await sleep(650);
+    }
+
+    phaseLabel.textContent = "Done · org_level";
+    edgeLabel.innerHTML = "complete";
+    left.innerHTML = `<div class="lvl-done-card">Recursive CTE finished.<br><strong>${d.levels.length}</strong> employees · levels 1–${Math.max(...d.levels.map((r) => r.level))}.</div>`;
+    if (noteEl) {
+      noteEl.textContent = "Base seeds the CEO; each JOIN finds the next layer; UNION ALL grows org_level.";
+    }
+    setStatus("");
+    await sleep(500);
+  },
+
+  async rela(target, token, p, d) {
+    setStatus("RECURSIVE org_rela — expand the subtree…");
+    target.innerHTML = `
+      <div class="scene scene-dag">
+        <div class="dag-stage">
+          <div class="dag-node" id="dag-from">
+            ${renderTableHtml({
+              title: "org_level",
+              rows: d.levels,
+              columns: ["employee_id", "employee_name", "level"],
+              options: { tableId: "levels" },
+            })}
+          </div>
+          <div class="dag-edge">
+            <div class="dag-edge-label">org_rela<br>recursive</div>
+          </div>
+          <div class="dag-node" id="dag-to">
+            <div class="table-block" data-table="org_rela">
+              <div class="table-title"><span>org_rela</span><span class="row-count" id="rela-count">0 rows</span></div>
+              <div class="table-wrap" style="max-height:320px;overflow:auto">
+                <table>
+                  <thead><tr><th>manager_id</th><th>sub_id</th><th>salary</th></tr></thead>
+                  <tbody id="rela-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+        ${note('<span id="rela-note">Base: every employee manages themselves.</span>')}
+      </div>`;
+
+    const tbody = target.querySelector("#rela-tbody");
+    const count = target.querySelector("#rela-count");
+    const noteEl = target.querySelector("#rela-note");
+
+    for (let w = 0; w < d.relaWaves.length; w++) {
+      guard(token);
+      const wave = d.relaWaves[w];
+      if (noteEl) {
+        noteEl.textContent =
+          w === 0
+            ? "Base: (manager_id, sub_id) = (employee_id, employee_id)."
+            : `Recursion gen ${w}: attach direct reports of current sub_id.`;
+      }
+      setStatus(w === 0 ? "Self rows" : `Expand generation ${w} (+${wave.length})`);
+
+      // highlight managers gaining reports
+      const mgrs = new Set(wave.map((r) => String(r.manager_id)));
+      target.querySelectorAll("#dag-from tbody tr").forEach((tr) => {
+        const id = tr.querySelector("td")?.textContent;
+        tr.classList.toggle("island-active", mgrs.has(id));
+        tr.classList.toggle("island-dim", !mgrs.has(id));
+      });
+
+      for (const row of wave) {
+        guard(token);
+        const tr = document.createElement("tr");
+        tr.dataset.rowId = row.rowId;
+        tr.className = `count-arrive ${row.manager_id === row.sub_id ? "" : "success-pass"}`;
+        tr.innerHTML = `
+          <td>${row.manager_id}</td>
+          <td>${row.sub_id}</td>
+          <td>${money(row.salary)}</td>`;
+        tbody.appendChild(tr);
+        count.textContent = `${tbody.children.length} rows`;
+        tbody.parentElement.scrollTop = tbody.parentElement.scrollHeight;
+        await sleep(55);
+      }
+      await sleep(180);
+    }
+
+    target.querySelectorAll("#dag-from tbody tr").forEach((tr) => {
+      tr.classList.remove("island-active", "island-dim");
+    });
+    if (noteEl) noteEl.textContent = "Each manager maps to every descendant (plus self).";
+    setStatus("");
+  },
+
+  async aggregate(target, token, p, d) {
+    setStatus("JOIN + GROUP BY → team_size & budget…");
+    target.innerHTML = `
+      <div class="scene scene-dag">
+        <div class="dag-stage">
+          <div class="dag-node" id="dag-from">
+            ${renderTableHtml({
+              title: "org_level ⋈ org_rela",
+              rows: d.levels.slice(0, 4).map((r) => ({ ...r })),
+              columns: ["employee_id", "employee_name", "level"],
+              options: { tableId: "join-hint" },
+            })}
+            <p class="flow-note" style="margin-top:8px">Joined on employee_id = manager_id, then aggregated for every employee.</p>
+          </div>
+          <div class="dag-edge">
+            <div class="dag-edge-label">COUNT−1<br>SUM(salary)</div>
+          </div>
+          <div class="dag-node" id="dag-to">
+            <div class="table-block" data-table="agg">
+              <div class="table-title"><span>Aggregated</span><span class="row-count" id="agg-count">0 rows</span></div>
+              <div class="table-wrap" style="max-height:360px;overflow:auto">
+                <table>
+                  <thead><tr><th>employee_id</th><th>employee_name</th><th>level</th><th>team_size</th><th>budget</th></tr></thead>
+                  <tbody id="agg-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+        ${note('<span id="agg-note">team_size = COUNT(sub) − 1 · budget = SUM(salary) including self.</span>')}
+      </div>`;
+
+    const tbody = target.querySelector("#agg-tbody");
+    const count = target.querySelector("#agg-count");
+    const noteEl = target.querySelector("#agg-note");
+
+    // Show in hierarchy walk order (levels) then we'll sort in result
+    for (const row of d.aggregated) {
+      guard(token);
+      setStatus(`${row.employee_name}: team_size=${row.team_size}, budget=${money(row.budget)}`);
+      if (noteEl) {
+        noteEl.textContent = `${row.employee_name} controls ${row.team_size} reports · budget ${money(row.budget)}`;
+      }
+      const tr = document.createElement("tr");
+      tr.dataset.rowId = row.rowId;
+      tr.className = "count-arrive";
+      tr.innerHTML = `
+        <td>${row.employee_id}</td>
+        <td>${escapeHtml(row.employee_name)}</td>
+        <td><span class="rank">${row.level}</span></td>
+        <td><span class="rank rank-pop">${row.team_size}</span></td>
+        <td><strong>${money(row.budget)}</strong></td>`;
+      tbody.appendChild(tr);
+      count.textContent = `${tbody.children.length} rows`;
+      await sleep(140);
+    }
+    if (noteEl) noteEl.textContent = "Alice 9 / 84,500 · Charlie 4 / 41,500 · Bob 3 / 31,000 …";
+    setStatus("");
+  },
+
+  async result(target, token, p, d) {
+    setStatus("ORDER BY level, budget DESC, name…");
+    target.innerHTML = `
+      <div class="scene">
+        ${renderTableHtml({
+          title: "Before ORDER BY",
+          rows: d.aggregated,
+          columns: ["employee_id", "employee_name", "level", "team_size", "budget"],
+          options: { tableId: "unsorted" },
+        })}
+        <div id="final-out" class="join-output is-hidden" style="margin-top:14px"></div>
+        ${note('<span id="res-note">Sort: level ASC, budget DESC, employee_name ASC.</span>')}
+      </div>`;
+
+    await sleep(350);
+    guard(token);
+    const tbody =
+      target.querySelector('[data-table="unsorted"] tbody') ||
+      target.querySelector("tbody");
+    const before = captureFlip(tbody);
+
+    // Rebuild in sorted order
+    tbody.innerHTML = d.result
+      .map(
+        (row, index) => `
+      <tr data-row-id="${row.rowId}" class="row-settle" style="animation-delay:${index * 40}ms">
+        <td>${row.employee_id}</td>
+        <td>${escapeHtml(row.employee_name)}</td>
+        <td><span class="rank">${row.level}</span></td>
+        <td>${row.team_size}</td>
+        <td><strong>${money(row.budget)}</strong></td>
+      </tr>`
+      )
+      .join("");
+    await playFlip(tbody, before, token, 620);
+    guard(token);
+
+    target.querySelector('[data-table="unsorted"] .table-title span').textContent =
+      "Output";
+    const out = target.querySelector("#final-out");
+    out.innerHTML = renderTableHtml({
+      title: "Expected result",
+      rows: d.result,
+      columns: ["employee_id", "employee_name", "level", "team_size", "budget"],
+      options: { tableId: "final" },
+    });
+    out.classList.remove("is-hidden");
+    out.classList.add("is-entering");
+    const n = document.querySelector("#res-note");
+    if (n) n.textContent = "Matches Example 1 — hierarchy analyzed.";
+    setStatus("");
+    await sleep(400);
+  },
+};
+
 /* ---------- Problem definitions ---------- */
 
 const problems = [
@@ -1195,6 +1776,176 @@ SELECT * FROM Passes;`,
       },
     ],
   },
+
+  {
+    id: 3482,
+    slug: "analyze-organization-hierarchy",
+    title: "Analyze Organization Hierarchy",
+    difficulty: "Hard",
+    topic: "Database",
+    prompt: [
+      "Write a solution to analyze the organizational hierarchy and answer the following:",
+    ],
+    promptList: [
+      "<strong>Hierarchy Levels:</strong> For each employee, determine their level in the organization (CEO is level 1, employees reporting directly to the CEO are level 2, and so on).",
+      "<strong>Team Size:</strong> For each employee who is a manager, count the total number of employees under them (direct and indirect reports).",
+      "<strong>Salary Budget:</strong> For each manager, calculate the total salary budget they control (sum of salaries of all employees under them, including indirect reports, plus their own salary).",
+    ],
+    promptAfter: [
+      "Return the result table ordered by level in ascending order, then by budget in descending order, and finally by employee_name in ascending order.",
+    ],
+    schemas: [
+      {
+        name: "Employees",
+        columns: [
+          { name: "employee_id", type: "int" },
+          { name: "employee_name", type: "varchar" },
+          { name: "manager_id", type: "int" },
+          { name: "salary", type: "int" },
+          { name: "department", type: "varchar" },
+        ],
+        notes:
+          "<code>employee_id</code> is the unique key for this table.<br>Each row contains information about an employee, including their ID, name, their manager's ID, salary, and department.<br><code>manager_id</code> is null for the top-level manager (CEO).",
+      },
+    ],
+    orgEmployees: [
+      { employee_id: 1, employee_name: "Alice", manager_id: null, salary: 12000, department: "Executive" },
+      { employee_id: 2, employee_name: "Bob", manager_id: 1, salary: 10000, department: "Sales" },
+      { employee_id: 3, employee_name: "Charlie", manager_id: 1, salary: 10000, department: "Engineering" },
+      { employee_id: 4, employee_name: "David", manager_id: 2, salary: 7500, department: "Sales" },
+      { employee_id: 5, employee_name: "Eva", manager_id: 2, salary: 7500, department: "Sales" },
+      { employee_id: 6, employee_name: "Frank", manager_id: 3, salary: 9000, department: "Engineering" },
+      { employee_id: 7, employee_name: "Grace", manager_id: 3, salary: 8500, department: "Engineering" },
+      { employee_id: 8, employee_name: "Hank", manager_id: 4, salary: 6000, department: "Sales" },
+      { employee_id: 9, employee_name: "Ivy", manager_id: 6, salary: 7000, department: "Engineering" },
+      { employee_id: 10, employee_name: "Judy", manager_id: 6, salary: 7000, department: "Engineering" },
+    ],
+    exampleInputs: [
+      {
+        caption: "Employees table",
+        columns: ["employee_id", "employee_name", "manager_id", "salary", "department"],
+        get rows() {
+          return problems.find((x) => x.id === 3482).orgEmployees.map((e) => ({
+            ...e,
+            manager_id: e.manager_id == null ? "null" : e.manager_id,
+          }));
+        },
+      },
+    ],
+    expected: [
+      { employee_id: 1, employee_name: "Alice", level: 1, team_size: 9, budget: 84500 },
+      { employee_id: 3, employee_name: "Charlie", level: 2, team_size: 4, budget: 41500 },
+      { employee_id: 2, employee_name: "Bob", level: 2, team_size: 3, budget: 31000 },
+      { employee_id: 6, employee_name: "Frank", level: 3, team_size: 2, budget: 23000 },
+      { employee_id: 4, employee_name: "David", level: 3, team_size: 1, budget: 13500 },
+      { employee_id: 7, employee_name: "Grace", level: 3, team_size: 0, budget: 8500 },
+      { employee_id: 5, employee_name: "Eva", level: 3, team_size: 0, budget: 7500 },
+      { employee_id: 9, employee_name: "Ivy", level: 4, team_size: 0, budget: 7000 },
+      { employee_id: 10, employee_name: "Judy", level: 4, team_size: 0, budget: 7000 },
+      { employee_id: 8, employee_name: "Hank", level: 4, team_size: 0, budget: 6000 },
+    ],
+    expectedColumns: ["employee_id", "employee_name", "level", "team_size", "budget"],
+    exampleExplainHtml: `
+      <p><strong>Explanation:</strong></p>
+      <p><strong>Organization Structure:</strong></p>
+      <ul>
+        <li>Alice (ID: 1) is the CEO (level 1) with no manager</li>
+        <li>Bob (ID: 2) and Charlie (ID: 3) report directly to Alice (level 2)</li>
+        <li>David (ID: 4), Eva (ID: 5) report to Bob; Frank (ID: 6) and Grace (ID: 7) report to Charlie (level 3)</li>
+        <li>Hank (ID: 8) reports to David; Ivy (ID: 9) and Judy (ID: 10) report to Frank (level 4)</li>
+      </ul>
+      <p><strong>Team Size:</strong> Alice 9, Charlie 4, Bob 3, Frank 2, David 1; leaves have team_size = 0.</p>
+      <p><strong>Budget:</strong> includes own salary plus all descendants (Alice = 84500).</p>
+      <p>Ordered by level ASC, budget DESC, employee_name ASC.</p>`,
+    constraints: [],
+    derive: derive3482,
+    scenes: scenes3482,
+    steps: [
+      {
+        nav: { label: "Source" },
+        title: "Source table",
+        description: "Inspect Employees. The CEO has manager_id = null.",
+        concept: ["Schema", "Self-referencing manager_id builds the org tree."],
+        stage: "Source",
+        sql: `SELECT * FROM Employees;`,
+        added: [0],
+        caption: "Input",
+        transform: "source",
+      },
+      {
+        nav: { label: "Levels" },
+        title: "Recursive hierarchy levels",
+        description:
+          "Base case seeds the CEO. Each recursive step JOINs Employees to the current org_level frontier, then UNION ALL appends level + 1.",
+        concept: [
+          "JOIN then UNION ALL",
+          "JOIN finds direct reports of the current frontier; UNION ALL grows org_level.",
+        ],
+        stage: "org_level",
+        sql: `WITH RECURSIVE org_level AS (
+    SELECT employee_id, employee_name, 1 AS level
+    FROM Employees
+    WHERE manager_id IS NULL
+    UNION ALL
+    SELECT employees.employee_id, employees.employee_name, level + 1 AS level
+    FROM Employees
+    JOIN org_level ON employees.manager_id = org_level.employee_id
+)`,
+        added: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        caption: "Levels 1–4",
+        transform: "levels",
+      },
+      {
+        nav: { label: "Subtree" },
+        title: "All subordinates per manager",
+        description: "Second recursive CTE org_rela finds every descendant (and self) under each employee.",
+        concept: ["org_rela", "Base self-rows, then expand via sub_id = manager_id."],
+        stage: "org_rela",
+        sql: `org_rela AS (
+    SELECT employee_id AS manager_id, employee_id AS sub_id, salary
+    FROM Employees
+    UNION ALL
+    SELECT org_rela.manager_id, employees.employee_id AS sub_id, employees.salary
+    FROM Employees
+    JOIN org_rela ON org_rela.sub_id = employees.manager_id
+)`,
+        added: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+        caption: "Manager → subtree",
+        transform: "rela",
+      },
+      {
+        nav: { label: "Aggregate" },
+        title: "Team size and budget",
+        description: "Join org_level to org_rela. team_size = COUNT(*) − 1, budget = SUM(salary).",
+        concept: ["Aggregate", "Self is included in SUM, excluded from team_size."],
+        stage: "SELECT … GROUP BY",
+        sql: `SELECT
+    org_level.employee_id,
+    org_level.employee_name,
+    org_level.level,
+    COUNT(org_rela.sub_id) - 1 AS team_size,
+    SUM(salary) AS budget
+FROM org_level
+JOIN org_rela ON org_level.employee_id = org_rela.manager_id
+GROUP BY 1, 2, 3`,
+        added: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        caption: "Metrics",
+        transform: "aggregate",
+      },
+      {
+        nav: { label: "Result" },
+        title: "Ordered output",
+        description: "ORDER BY level ASC, budget DESC, employee_name ASC.",
+        concept: ["Output", "Matches Example 1."],
+        stage: "Result",
+        sql: FINAL_SQL_3482,
+        added: [],
+        caption: "Output",
+        transform: "result",
+      },
+    ],
+  },
+
 ];
 
 // Fix 185 example input row refs after problems exists
@@ -1228,12 +1979,16 @@ function escapeHtml(value) {
 
 function cellValue(column, row) {
   let value = row[column];
-  if (column === "salary" || column === "Salary") value = money(value);
-  if (column === "ranking" || column === "group_id" || column === "streak" || column === "longest_streak" || column === "cnt") {
-    if (column === "ranking") {
-      const out = row.ranking > 3 ? "out" : "";
-      return `<span class="rank ${out}">${value}</span>`;
-    }
+  if (
+    column === "salary" ||
+    column === "Salary" ||
+    column === "budget"
+  ) {
+    value = money(value);
+  }
+  if (column === "ranking") {
+    const out = row.ranking > 3 ? "out" : "";
+    return `<span class="rank ${out}">${value}</span>`;
   }
   return value;
 }
@@ -1393,7 +2148,8 @@ function lcTable(rows, columns, options = {}) {
       const cells = columns
         .map((col) => {
           let value = row[col];
-          if (col === "salary" || col === "Salary") value = money(value);
+          if (value == null) value = "null";
+          if (col === "salary" || col === "Salary" || col === "budget") value = money(value);
           return `<td>${escapeHtml(String(value))}</td>`;
         })
         .join("");
@@ -1491,6 +2247,10 @@ function renderShell() {
     `Step ${currentStep + 1} / ${problem.steps.length}`;
   document.querySelector("#step-title").textContent = step.title;
   document.querySelector("#step-description").textContent = step.description;
+  const explainMeta = document.querySelector("#explain-toggle-meta");
+  if (explainMeta) {
+    explainMeta.textContent = `${currentStep + 1} / ${problem.steps.length} · ${step.title}`;
+  }
   document.querySelector("#concept-card").innerHTML =
     `<strong>${escapeHtml(step.concept[0])}</strong>${escapeHtml(step.concept[1])}`;
   document.querySelectorAll(".sol-step").forEach((el, index) => {
@@ -1533,31 +2293,13 @@ function loadProblem(index) {
   derived = problem.derive(problem);
   currentStep = 0;
   document.querySelector("#data-view").innerHTML = "";
+  const url = new URL(location.href);
+  url.searchParams.set("id", String(problem.id));
+  history.replaceState({}, "", url);
   renderDescription();
   renderStepper();
   renderShell();
-  renderProblemList();
   playTransform(0);
-}
-
-function renderProblemList() {
-  const body = document.querySelector("#problem-list-body");
-  body.innerHTML = problems
-    .map(
-      (p, index) => `
-    <button type="button" class="problem-list-item ${index === problemIndex ? "is-current" : ""}" data-index="${index}">
-      <span class="pid">${p.id}</span>
-      <span class="ptitle">${escapeHtml(p.title)}</span>
-      <span class="diff ${p.difficulty.toLowerCase()}">${p.difficulty}</span>
-    </button>`
-    )
-    .join("");
-  body.querySelectorAll(".problem-list-item").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      loadProblem(Number(btn.dataset.index));
-      document.querySelector("#problem-list").hidden = true;
-    });
-  });
 }
 
 /* ---------- Collapsible panels ---------- */
@@ -1582,6 +2324,7 @@ function ensureAnimExpanded() {
 
 function initPanels() {
   const pairs = [
+    ["explain", "#explain-panel", "#toggle-explain"],
     ["code", "#code-panel", "#toggle-code"],
     ["anim", "#result-panel", "#toggle-anim"],
   ];
@@ -1633,7 +2376,6 @@ function init() {
   renderDescription();
   renderStepper();
   renderShell();
-  renderProblemList();
   initSplitter();
   initPanels();
 
@@ -1656,17 +2398,6 @@ function init() {
   document.querySelector("#replay-anim").addEventListener("click", () => {
     if (isAnimating) return;
     playTransform(currentStep);
-  });
-
-  const list = document.querySelector("#problem-list");
-  document.querySelector("#problem-list-btn").addEventListener("click", () => {
-    list.hidden = !list.hidden;
-  });
-  document.querySelector("#problem-list-close").addEventListener("click", () => {
-    list.hidden = true;
-  });
-  list.addEventListener("click", (event) => {
-    if (event.target === list) list.hidden = true;
   });
 
   playTransform(0);

@@ -1,7 +1,6 @@
 # SQL Lens
 
-LeetCode-style SQL problem pages with **animated official solutions** — you
-don’t write code; you step through table transforms.
+LeetCode-style SQL problems with **animated official solutions**.
 
 ## Run
 
@@ -9,14 +8,19 @@ don’t write code; you step through table transforms.
 python3 -m http.server 8000
 ```
 
-Open `http://localhost:8000` (or `?id=3390` for a specific problem).
+- Overview: http://localhost:8000/
+- Problem: http://localhost:8000/problem.html?id=185
 
-## Features
+Live: https://markphamm.github.io/sql_visualizer/
 
-- Description pane: schema, prompt, example input/output, constraints (LC tone)
-- Solution pane: step pills, collapsible **Code** + **Test Result** panels
-- Problem List for switching problems
-- Replay / Copy / Prev / Next
+## Pages
+
+| File | Role |
+|------|------|
+| `index.html` | Problems overview (lists, search, table) |
+| `problem.html` | Description + animated solution |
+| `catalog.js` | Lightweight catalog for the overview |
+| `app.js` | Full problem data + transform animations |
 
 ## Problems
 
@@ -24,5 +28,6 @@ Open `http://localhost:8000` (or `?id=3390` for a specific problem).
 |----|--------|
 | 185 | Department Top Three Salaries |
 | 3390 | Longest Team Pass Streak |
+| 3482 | Analyze Organization Hierarchy |
 
-Add more objects to `problems` in `app.js` (`derive` + `scenes` + `steps`).
+Add catalog metadata in `catalog.js` and the full walkthrough in `app.js`.
