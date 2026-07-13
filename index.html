@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="LeetCode-style SQL walkthrough with animated solutions."
+    />
+    <title>SQL Lens</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="logo" href="#" aria-label="SQL Lens home">
+          <span class="logo-mark">SL</span>
+          <span class="logo-text">SQL Lens</span>
+        </a>
+        <nav class="top-nav" aria-label="Primary">
+          <button type="button" class="top-nav-item is-active" id="problem-list-btn">
+            Problem List
+          </button>
+          <span class="top-nav-divider"></span>
+          <span class="top-nav-item" id="top-problem-name">185. Department Top Three Salaries</span>
+        </nav>
+      </div>
+      <div class="topbar-right">
+        <span class="premium-pill">Animated Solution</span>
+      </div>
+    </header>
+
+    <div class="problem-list-overlay" id="problem-list" hidden>
+      <div class="problem-list-card" role="dialog" aria-label="Problem list">
+        <div class="problem-list-head">
+          <strong>Problem List</strong>
+          <button type="button" class="tool-btn" id="problem-list-close">Close</button>
+        </div>
+        <div class="problem-list-body" id="problem-list-body"></div>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <section class="pane pane-desc" aria-label="Problem description">
+        <div class="pane-tabs">
+          <button type="button" class="pane-tab is-active">Description</button>
+          <button type="button" class="pane-tab" disabled title="Coming soon">Editorial</button>
+        </div>
+
+        <div class="pane-scroll" id="description-pane">
+          <div class="problem-header">
+            <h1 id="problem-title">185. Department Top Three Salaries</h1>
+            <div class="problem-meta">
+              <span class="diff hard" id="problem-diff">Hard</span>
+              <span class="meta-chip" id="problem-topic">Database</span>
+            </div>
+          </div>
+          <article class="problem-body" id="problem-body"></article>
+        </div>
+      </section>
+
+      <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" aria-label="Resize panes"></div>
+
+      <section class="pane pane-solution" aria-label="Animated solution">
+        <div class="editor-toolbar">
+          <div class="toolbar-left">
+            <span class="lang-select" aria-hidden="true">
+              <span class="lang-dot"></span>
+              MySQL
+            </span>
+            <span class="toolbar-divider"></span>
+            <span class="toolbar-label">Code</span>
+          </div>
+          <div class="toolbar-right">
+            <button type="button" class="tool-btn" id="replay-anim">Replay</button>
+            <button type="button" class="tool-btn" id="copy-query">Copy</button>
+          </div>
+        </div>
+
+        <div class="solution-steps" id="solution-steps" aria-label="Solution steps"></div>
+
+        <div class="solution-explain">
+          <div class="explain-kicker" id="step-count">Step 1 / 5</div>
+          <h2 id="step-title"></h2>
+          <p id="step-description"></p>
+          <div class="insight" id="concept-card"></div>
+        </div>
+
+        <div class="code-panel" id="code-panel">
+          <button type="button" class="panel-toggle" id="toggle-code" aria-expanded="true" aria-controls="code-body">
+            <span class="chevron" aria-hidden="true"></span>
+            <span class="panel-toggle-label">Code</span>
+            <span class="panel-toggle-meta" id="query-stage-name"></span>
+          </button>
+          <div class="panel-body" id="code-body">
+            <pre class="code-pre"><code id="sql-code"></code></pre>
+          </div>
+        </div>
+
+        <div class="result-panel" id="result-panel">
+          <button type="button" class="panel-toggle result-toggle" id="toggle-anim" aria-expanded="true" aria-controls="data-view">
+            <span class="chevron" aria-hidden="true"></span>
+            <span class="panel-toggle-label">Test Result</span>
+            <span class="panel-toggle-meta" id="output-caption"></span>
+            <span class="anim-status" id="anim-status" aria-live="polite"></span>
+          </button>
+          <div class="result-body panel-body" id="data-view"></div>
+        </div>
+
+        <div class="bottom-bar">
+          <div class="bottom-left">
+            <button type="button" class="ctrl-btn" id="previous" disabled>Prev</button>
+            <button type="button" class="ctrl-btn" id="next">Next</button>
+          </div>
+          <div class="bottom-right">
+            <span class="run-hint" id="run-hint">Step through the solution</span>
+            <button type="button" class="submit-btn" id="finish-btn" disabled>Accepted</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>
